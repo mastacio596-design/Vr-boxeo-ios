@@ -4,46 +4,95 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Boxeo VR</title>
+<title>Boxeo VR 3D</title>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#14213d;color:#fff;font-family:system-ui,sans-serif;touch-action:none}
-canvas{width:100%;height:100%;display:block}
+canvas{display:block}
 video{position:fixed;width:2px;height:2px;opacity:0}
-#menu{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:10px;padding:16px;text-align:center;background:#14213d}
-h1{margin:0;font-size:40px}
-p{margin:0;max-width:34em}
+#menu{position:fixed;inset:0;z-index:2;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:10px;padding:16px;text-align:center;background:#14213d}
+h1,p{margin:0}
 button{font:700 18px system-ui;padding:12px 26px;border:0;border-radius:8px;background:#ffca3a;color:#14213d}
+#hud{position:fixed;inset:0;display:flex;pointer-events:none;text-align:center;font-weight:700;text-shadow:0 1px 3px #000}
+#hud div{flex:1;padding-top:8vh;white-space:pre-line;font-size:18px}
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
 <video id="v" playsinline muted autoplay></video>
+<div id="hud"><div></div><div></div></div>
 <div id="menu">
-  <h1>Boxeo VR</h1>
-  <p>Poné el iPhone en horizontal dentro del visor, con la cámara destapada.</p>
-  <p>Pegá estirando el brazo. Cubrite juntando las dos manos cuando aparezca el aviso.</p>
+  <h1>Boxeo VR 3D</h1>
+  <p>Pegá estirando el brazo. Cubrite juntando las manos.</p>
   <button id="vr">Jugar con visor y manos</button>
   <button id="touch">Probar tocando la pantalla</button>
   <p id="msg"></p>
 </div>
 <script type="module">
-const $ = id => document.getElementById(id);
-const c = $('c'), g = c.getContext('2d'), v = $('v');
-let W, H, vr = false, playing = false, tracker, lastVideo = -1;
-let yaw = 0, pitch = 0, yaw0 = null;
-let hands = [], history = [[], []];
-let rival, me, level = 1, note = '', noteUntil = 0;
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const $ = id => document.getElementById(id), v = $('v');
+let vr = false, playing = false, tracker, lastVideo = -1, yaw = 0, pitch = 0, yaw0 = null;
+let hands = [], history = [[], []], rival, me, level = 1, note = '', noteUntil = 0;
 
-function resize(){ W = c.width = innerWidth; H = c.height = innerHeight; }
-addEventListener('resize', resize); resize();
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#14213d');
+scene.fog = new THREE.Fog('#14213d', 7, 16);
+const camera = new THREE.PerspectiveCamera(75, 1, .05, 40);
+camera.position.set(0, 1.6, 0); camera.rotation.order = 'YXZ';
+scene.add(camera, new THREE.HemisphereLight('#ffffff', '#30304a', 1.6));
+const sun = new THREE.DirectionalLight('#fff2d0', 2);
+sun.position.set(2, 5, 1); sun.castShadow = true; scene.add(sun);
+
+function mesh(geo, color, x, y, z, parent = scene){
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color, roughness:.6}));
+  m.position.set(x,y,z); m.castShadow = true; parent.add(m); return m;
+}
+const ball = r => new THREE.SphereGeometry(r, 24, 18);
+const box = (x,y,z) => new THREE.BoxGeometry(x,y,z);
+const tube = (a,b,h) => new THREE.CylinderGeometry(a,b,h,20);
+
+// Ring
+mesh(box(7,.2,7), '#c8b6a6', 0, -.1, -1.5).receiveShadow = true;
+for (const x of [-3.4,3.4]) for (const z of [-4.9,1.9]) mesh(tube(.08,.08,1.5), '#ffca3a', x, .75, z);
+['#e63946','#ffffff','#1d6fd8'].forEach((col,i) => {
+  const y = .6 + i*.35;
+  for (const z of [-4.9,1.9]) mesh(box(6.8,.04,.04), col, 0, y, z);
+  for (const x of [-3.4,3.4]) mesh(box(.04,.04,6.8), col, x, y, -1.5);
+});
+
+// Guante
+function glove(color, parent){
+  const g = new THREE.Group(); parent.add(g);
+  mesh(ball(.11), color, 0, 0, 0, g).scale.set(1,.95,1.2);
+  mesh(ball(.05), color, .08, -.02, .03, g);
+  mesh(tube(.07,.07,.1), '#ffffff', 0, 0, .15, g).rotation.x = Math.PI/2;
+  return g;
+}
+
+// Rival
+const foe = new THREE.Group(); scene.add(foe);
+const skin = [
+  mesh(tube(.3,.2,.62), '#d99a6c', 0, 1.25, 0, foe),
+  mesh(ball(.18), '#d99a6c', 0, 1.77, 0, foe)
+];
+mesh(tube(.22,.24,.3), '#6a2c91', 0, .8, 0, foe);
+for (const s of [-1,1]) {
+  mesh(tube(.1,.07,.66), '#d99a6c', s*.13, .33, 0, foe);
+  mesh(ball(.03), '#000000', s*.065, 1.8, .165, foe);
+  mesh(ball(.1), '#d99a6c', s*.34, 1.45, 0, foe);
+}
+const foeGloves = [-1,1].map(s => glove('#1d6fd8', foe));
+foeGloves.forEach(g => g.rotation.y = Math.PI);
+const myGloves = [glove('#e63946', camera), glove('#e63946', camera)];
+let lunge = [0,0];
 
 function reset(){
   rival = {hp:100, x:0, hit:0, attack:0, next:performance.now()+2500};
   me = {hp:100};
 }
 function say(t){ note = t; noteUntil = performance.now()+900; }
-
 function orient(e){
   if (e.alpha == null) return;
   const r = Math.PI/180, a = e.alpha*r, b = e.beta*r, q = e.gamma*r;
@@ -73,108 +122,97 @@ $('vr').onclick = async () => {
     });
     vr = true; start();
   } catch (err) {
-    $('msg').textContent = 'No se pudo iniciar. Abrí el juego en Safari, con https, y aceptá los permisos. (' + err.message + ')';
+    $('msg').textContent = 'No se pudo iniciar. Usá Safari y aceptá los permisos. (' + err.message + ')';
   }
 };
 $('touch').onclick = () => { vr = false; start(); };
-
 function start(){ $('menu').style.display = 'none'; yaw0 = null; level = 1; reset(); playing = true; }
 
-function track(now){
-  if (!vr || v.currentTime === lastVideo) return;
-  lastVideo = v.currentTime;
-  const res = tracker.detectForVideo(v, now);
-  const ratio = v.videoWidth / v.videoHeight;
-  hands = res.landmarks.slice(0,2).map(l => ({
-    x:l[9].x, y:l[9].y,
-    size:Math.hypot((l[9].x-l[0].x)*ratio, l[9].y-l[0].y)
-  })).sort((a,b) => a.x-b.x);
-  hands.forEach((h,i) => {
-    const side = hands.length === 2 ? i : (h.x < .5 ? 0 : 1);
-    const list = history[side];
-    list.push({t:now, s:h.size});
-    while (list.length && now - list[0].t > 300) list.shift();
-    // Al estirar el brazo, la mano se aleja de la cámara y se ve más chica
-    if (h.size < Math.max(...list.map(p => p.s)) * .8) {
-      punch(W/4 + (h.x-.5)*W*.7, h.y*H);
-      list.length = 0;
-    }
-  });
-}
-
-const guard = () => hands.length === 2 && Math.abs(hands[0].x - hands[1].x) < .3;
-const scale = () => Math.min(H, W/2);
-const rivalPos = () => ({x: W/4 + (rival.x - yaw) * W*.4, y: H*.45 + pitch*H*.6});
-
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 function punch(x, y){
-  const p = rivalPos(), s = scale();
-  if (Math.abs(x-p.x) > s*.3 || Math.abs(y-p.y) > s*.4) return;
-  const head = y < p.y;
+  foe.updateMatrixWorld(); camera.updateMatrixWorld();
+  ray.setFromCamera(ndc.set(x,y), camera);
+  const hit = ray.intersectObjects(foe.children, true)[0];
+  if (!hit) return;
+  const head = hit.point.y > 1.58;
   rival.hp -= head ? 10 : 6;
   rival.hit = performance.now()+150;
   say(head ? '¡A la cabeza!' : '¡Bien!');
   if (rival.hp <= 0) { level++; reset(); say('¡Nocaut! Rival ' + level); }
 }
-
-c.addEventListener('pointerdown', e => {
-  if (playing && !vr) punch(e.clientX, e.clientY);
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (!playing || vr) return;
+  lunge[e.clientX < innerWidth/2 ? 0 : 1] = performance.now()+180;
+  punch(e.clientX/innerWidth*2-1, 1-e.clientY/innerHeight*2);
 });
+
+function track(now){
+  if (!vr || v.currentTime === lastVideo) return;
+  lastVideo = v.currentTime;
+  const ratio = v.videoWidth / v.videoHeight;
+  hands = tracker.detectForVideo(v, now).landmarks.slice(0,2).map(l => ({
+    x:l[9].x, y:l[9].y, size:Math.hypot((l[9].x-l[0].x)*ratio, l[9].y-l[0].y)
+  })).sort((a,b) => a.x-b.x);
+  hands.forEach((h,i) => {
+    const side = hands.length === 2 ? i : (h.x < .5 ? 0 : 1);
+    h.side = side;
+    const list = history[side];
+    list.push({t:now, s:h.size});
+    while (list.length && now - list[0].t > 300) list.shift();
+    if (h.size < Math.max(...list.map(p => p.s)) * .8) {
+      const p = myGloves[side].getWorldPosition(new THREE.Vector3()).project(camera);
+      punch(p.x, p.y);
+      list.length = 0;
+    }
+  });
+}
 
 function update(now){
   rival.x = Math.sin(now/1400) * Math.min(.25 + level*.1, .8);
   if (!rival.attack && now > rival.next) rival.attack = now + Math.max(500, 1100 - level*100);
   if (rival.attack && now > rival.attack) {
-    if (vr && guard()) say('¡Bloqueado!');
+    if (vr && hands.length === 2 && Math.abs(hands[0].x - hands[1].x) < .3) say('¡Bloqueado!');
     else { me.hp -= 12; say('¡Te pegó!'); }
     rival.attack = 0;
     rival.next = now + 1200 + Math.random()*1800;
     if (me.hp <= 0) { level = 1; reset(); say('Perdiste. De nuevo'); }
   }
-}
+  foe.position.set(rival.x, Math.abs(Math.sin(now/220))*.03, now < rival.hit ? -2.1 : -1.8);
+  skin.forEach(m => m.material.emissive.set(now < rival.hit ? '#884444' : '#000000'));
+  foeGloves.forEach((g,i) => g.position.set(i ? .24 : -.24, 1.48, .32));
+  if (rival.attack) foeGloves[1].position.z = .32 + Math.max(0, 1 - (rival.attack-now)/500);
 
-function circle(x,y,r,color){ g.fillStyle = color; g.beginPath(); g.arc(x,y,r,0,7); g.fill(); }
-function bar(x,y,w,val,color){ g.fillStyle='#0006'; g.fillRect(x,y,w,10); g.fillStyle=color; g.fillRect(x,y,w*Math.max(0,val)/100,10); }
-
-function eye(shift, width, now){
-  const s = scale(), horizon = H*.55 + pitch*H*.6, p = rivalPos();
-  g.fillStyle = '#14213d'; g.fillRect(0,0,width,H);
-  g.fillStyle = '#c8b6a6'; g.fillRect(0,horizon,width,H*2);
-  const off = -yaw*W*.4;
-  for (let i=-3;i<=3;i++) circle(width/2 + off + i*width*.45, horizon-H*.42, 8, '#ffca3a');
-  g.lineWidth = 5;
-  ['#e63946','#fff','#1d6fd8'].forEach((col,i) => {
-    g.strokeStyle = col; g.beginPath();
-    g.moveTo(0, horizon-i*s*.1); g.lineTo(width, horizon-i*s*.1); g.stroke();
+  myGloves.forEach((g,i) => {
+    const h = hands.find(p => p.side === i);
+    if (vr) {
+      g.visible = !!h;
+      if (h) g.position.set((h.x-.5)*1.2, (.5-h.y)*.8, -Math.max(.45, Math.min(1.2, .1/h.size)));
+    } else {
+      g.visible = true;
+      g.position.set(i ? .28 : -.28, -.28, now < lunge[i] ? -1.1 : -.65);
+    }
   });
-  const x = p.x + shift, hurt = now < rival.hit, warn = rival.attack > 0;
-  const skin = hurt ? '#fff' : '#d99a6c';
-  g.fillStyle = skin; g.fillRect(x-s*.13, p.y, s*.26, s*.28);
-  g.fillStyle = '#6a2c91'; g.fillRect(x-s*.13, p.y+s*.28, s*.26, s*.14);
-  circle(x, p.y-s*.11, s*.11, skin);
-  circle(x-s*.04, p.y-s*.13, s*.014, '#000');
-  circle(x+s*.04, p.y-s*.13, s*.014, '#000');
-  const reach = warn ? s*.14 : s*.09;
-  circle(x-s*.2, p.y+s*.05, reach, '#1d6fd8');
-  circle(x+s*.2, p.y+s*.05, reach, '#1d6fd8');
-  hands.forEach(h => circle(width/2 + (h.x-.5)*W*.7 + shift*2, h.y*H, Math.min(s*.2, h.size*s*.6), '#e63946'));
-  g.textAlign = 'center'; g.fillStyle = '#fff'; g.font = 'bold 20px system-ui';
-  bar(width*.2, H*.12, width*.6, rival.hp, '#1d6fd8');
-  bar(width*.2, H*.86, width*.6, me.hp, '#e63946');
-  if (warn) g.fillText('¡Cubrite!', width/2, H*.22);
-  else if (now < noteUntil) g.fillText(note, width/2, H*.22);
-  if (vr && !hands.length) g.fillText('Mostrá tus manos', width/2, H*.8);
 }
 
 function frame(now){
   requestAnimationFrame(frame);
+  const W = innerWidth, H = innerHeight;
+  renderer.setSize(W, H);
   if (!playing) return;
-  track(now); update(now);
-  if (!vr) { eye(0, W, now); return; }
+  camera.rotation.set(pitch, -yaw, 0);
+  camera.aspect = (vr ? W/2 : W) / H; camera.updateProjectionMatrix();
+  update(now); track(now);
+  const text = 'Rival ' + Math.max(0,rival.hp) + '   Vos ' + Math.max(0,me.hp) + '\n' +
+    (rival.attack ? '¡Cubrite!' : now < noteUntil ? note : vr && !hands.length ? 'Mostrá tus manos' : '');
+  [...$('hud').children].forEach((d,i) => { d.textContent = text; d.style.display = vr || !i ? '' : 'none'; });
+  if (!vr) { renderer.setScissorTest(false); renderer.setViewport(0,0,W,H); renderer.render(scene, camera); return; }
+  renderer.setScissorTest(true);
   for (let i=0;i<2;i++) {
-    g.save(); g.translate(i*W/2,0); g.beginPath(); g.rect(0,0,W/2,H); g.clip();
-    eye(i ? -5 : 5, W/2, now);
-    g.restore();
+    renderer.setViewport(i*W/2, 0, W/2, H); renderer.setScissor(i*W/2, 0, W/2, H);
+    camera.position.x = i ? .032 : -.032;
+    renderer.render(scene, camera);
   }
+  camera.position.x = 0;
 }
 requestAnimationFrame(frame);
 </script>
