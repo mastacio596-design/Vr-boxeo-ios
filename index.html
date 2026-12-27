@@ -1,142 +1,124 @@
 <!doctype html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Box VR</title>
-<style>html,body{margin:0;height:100%;background:#0b0820;overflow:hidden;touch-action:none}canvas{width:100%;height:100%;display:block}</style>
-</head><body><canvas id="c"></canvas>
+<title>Box VR 3D</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#000;touch-action:none}canvas{display:block}
+#m{position:fixed;left:8px;bottom:8px;color:#fff;font:14px system-ui}</style>
+</head><body><div id="m">Toca la pantalla para activar cámara y giroscopio</div>
 <script type="module">
-const c = document.getElementById('c'), x = c.getContext('2d');
-const W = 640, H = 640, eye = document.createElement('canvas'), g = eye.getContext('2d');
-eye.width = W; eye.height = H;
-const video = document.createElement('video');
-video.playsInline = true; video.muted = true;
-let tracker, state = 'menu', vr = true, msg = '', hands = [], prev = [];
-let score = 0, combo = 0, end = 0, lastHit = 0, angle = 0, vel = 0, flash = 0, dwell = 0, over = null, lastVideo = -1;
-let best = 0; try { best = +localStorage.getItem('boxvr') || 0; } catch {}
-
-const buttons = () => state === 'menu'
-  ? [{t:'🥊 JUGAR', y:300, f:start}, {t: vr ? '👓 Modo visor: SÍ' : '📱 Modo visor: NO', y:420, f:()=>vr=!vr}]
-  : state === 'end' ? [{t:'↻ OTRA VEZ', y:380, f:start}, {t:'⌂ MENÚ', y:500, f:()=>state='menu'}] : [];
-
-async function camera() {
-  if (tracker) return true;
-  msg = 'Cargando cámara…';
+import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const R = new T.WebGLRenderer({antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2)); document.body.prepend(R.domElement);
+const scene = new T.Scene(), head = new T.PerspectiveCamera(75,1,.05,50), stereo = new T.StereoCamera();
+stereo.eyeSep = .064; stereo.aspect = .5; head.position.y = 1.6; scene.add(head);
+scene.add(new T.HemisphereLight(0xffffff,0x553322,2));
+const sun = new T.DirectionalLight(0xffffff,1.5); sun.position.set(2,4,1); scene.add(sun);
+const mat = c => new T.MeshStandardMaterial({color:c, roughness:.6});
+const add = (geo, m, x=0,y=0,z=0, p=scene) => { const o = new T.Mesh(geo, typeof m === 'number' ? mat(m) : m); o.position.set(x,y,z); p.add(o); return o; };
+function tex(w, h, draw, rx=1, ry=1) {
+  const c = document.createElement('canvas'); c.width=w; c.height=h; draw(c.getContext('2d'));
+  const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace;
+  t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(rx,ry); return t;
+}
+const brick = tex(128,64,g=>{ g.fillStyle='#d8b9a0'; g.fillRect(0,0,128,64); g.fillStyle='#a8452b';
+  for(let r=0;r<4;r++) for(let i=-1;i<4;i++) g.fillRect(i*42+(r%2)*21, r*16, 39, 13); }, 5, 3);
+const wood = tex(128,128,g=>{ for(let i=0;i<8;i++){ g.fillStyle=['#8a5128','#9b602f','#7b4520'][i%3]; g.fillRect(i*16,0,15,128);} }, 4, 4);
+// gimnasio
+add(new T.PlaneGeometry(10,10), new T.MeshStandardMaterial({map:wood})).rotation.x = -Math.PI/2;
+for (let i=0;i<4;i++) { const a=i*Math.PI/2; add(new T.PlaneGeometry(10,4), new T.MeshStandardMaterial({map:brick}), -Math.sin(a)*5, 2, -Math.cos(a)*5).rotation.y = a; }
+add(new T.BoxGeometry(5,.04,5), 0x12b8e8, 0,.02,0);
+for (const [x,z] of [[-2.5,-2.5],[2.5,-2.5],[-2.5,2.5],[2.5,2.5]]) add(new T.CylinderGeometry(.07,.07,1.4), 0xeeeeee, x,.7,z);
+for (const [y,c] of [[.5,0xffffff],[.85,0xd01020],[1.2,0xffffff]]) for (let i=0;i<4;i++) {
+  const a=i*Math.PI/2, r=add(new T.CylinderGeometry(.02,.02,5), c, -Math.sin(a)*2.5, y, -Math.cos(a)*2.5);
+  r.rotation.set(0,a,Math.PI/2);
+}
+// saco
+const bag = new T.Group(); bag.position.set(0,3,-1.5); scene.add(bag);
+add(new T.CylinderGeometry(.015,.015,1), 0xbbbbbb, 0,-.5,0, bag);
+add(new T.CapsuleGeometry(.27,.7,8,24), 0xc01525, 0,-1.6,0, bag);
+for (const y of [-1.3,-1.9]) add(new T.CylinderGeometry(.275,.275,.07,24), 0x111111, 0,y,0, bag);
+// panel
+const pc = document.createElement('canvas'); pc.width=512; pc.height=256;
+const pt = new T.CanvasTexture(pc); pt.colorSpace = T.SRGBColorSpace;
+const panel = add(new T.PlaneGeometry(1,.5), new T.MeshBasicMaterial({map:pt, transparent:true}), 0,1.75,-1.1);
+function write(a,b) { const g=pc.getContext('2d'); g.clearRect(0,0,512,256);
+  g.fillStyle='rgba(20,30,110,.9)'; g.beginPath(); g.roundRect(0,0,512,256,40); g.fill();
+  g.fillStyle='#fff'; g.textAlign='center'; g.font='900 76px system-ui'; g.fillText(a,256,115);
+  g.font='600 36px system-ui'; g.fillText(b,256,195); pt.needsUpdate=true; }
+write('JUGAR','Toca o deja tu guante aquí');
+// guantes
+const gloves = [0,1].map(i => { const o = new T.Group(); head.add(o);
+  add(new T.SphereGeometry(.085,20,16), 0xb00012, 0,0,0, o).scale.set(1,1.1,1.25);
+  add(new T.SphereGeometry(.04,12,10), 0xb00012, i?-.07:.07,-.02,0, o);
+  add(new T.CylinderGeometry(.055,.06,.1), 0xffffff, 0,0,.13, o).rotation.x = Math.PI/2;
+  o.position.set(i?.22:-.22,-.25,-.55); o.userData = {goal:o.position.clone(), prev:new T.Vector3(), cool:0, seen:false}; return o; });
+let playing=false, end=0, score=0, vel=0, ang=0, dwell=0, shown=-1, tracker, started=false, last=-1, ori, turn=0, zero=null;
+const video = document.createElement('video'); video.muted = video.playsInline = true;
+const msg = t => document.getElementById('m').textContent = t;
+function play() { playing=true; score=0; shown=-1; end=performance.now()+60000; panel.position.y=2.35; }
+function hit(side) { vel += side*.035; if (playing) { score++; shown=-1; } navigator.vibrate?.(40); }
+async function init() {
+  try { if (await window.DeviceOrientationEvent?.requestPermission?.() !== 'denied')
+    addEventListener('deviceorientation', e => ori = e); } catch { addEventListener('deviceorientation', e => ori = e); }
   try {
-    video.srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment', width:640, height:480}});
+    msg('Cargando cámara…');
+    video.srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:640,height:480}});
     await video.play();
     const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-    const { FilesetResolver, HandLandmarker } = await import(base + '/vision_bundle.mjs');
-    const files = await FilesetResolver.forVisionTasks(base + '/wasm');
-    tracker = await HandLandmarker.createFromOptions(files, {
+    const M = await import(base+'/vision_bundle.mjs');
+    tracker = await M.HandLandmarker.createFromOptions(await M.FilesetResolver.forVisionTasks(base+'/wasm'), {
       baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
       runningMode:'VIDEO', numHands:2});
-    msg = '';
-    return true;
-  } catch (e) {
-    msg = 'Sin cámara: toca el saco para golpear';
-    return false;
-  }
+    msg('');
+  } catch { msg('Sin cámara: toca para golpear'); }
 }
-async function start() {
-  if (state === 'load') return;
-  state = 'load';
-  await camera();
-  score = combo = 0; end = performance.now() + 60000; state = 'play';
-}
-function hit(side, power) {
-  const now = performance.now();
-  combo = now - lastHit < 1200 ? combo + 1 : 1; lastHit = now;
-  score += Math.round(10 * power) * Math.min(combo, 5);
-  vel += side * .035 * power; flash = 1;
-  navigator.vibrate?.(40);
-}
+addEventListener('pointerdown', e => {
+  if (!started) { started=true; init(); return; }
+  if (!playing) play(); else hit(e.clientX<innerWidth/2?1:-1);
+});
 function track() {
-  if (!tracker || video.currentTime === lastVideo) return;
-  lastVideo = video.currentTime;
-  const r = tracker.detectForVideo(video, performance.now());
-  const s = Math.max(W / video.videoWidth, H / video.videoHeight);
-  const found = r.landmarks.map(l => {
-    const P = i => ({x:(W - video.videoWidth*s)/2 + l[i].x*video.videoWidth*s, y:(H - video.videoHeight*s)/2 + l[i].y*video.videoHeight*s});
-    const a = P(0), b = P(9);
-    return {x:b.x, y:b.y, size:Math.hypot(a.x-b.x, a.y-b.y)};
+  if (!tracker || video.currentTime===last) return;
+  last = video.currentTime;
+  const hs = tracker.detectForVideo(video, performance.now()).landmarks.sort((a,b)=>a[9].x-b[9].x);
+  gloves.forEach(o => o.userData.seen=false);
+  hs.forEach((l,i) => {
+    const o = gloves[hs.length>1 ? i : (l[9].x<.5?0:1)];
+    const size = Math.hypot(l[0].x-l[9].x, (l[0].y-l[9].y)*.75);
+    const d = T.MathUtils.clamp(.17/size, .45, 1.8);
+    o.userData.goal.set((l[9].x-.5)*1.3*d, -(l[9].y-.5)*d, -d); o.userData.seen=true;
   });
-  for (const h of found) {
-    const p = prev.sort((a,b)=>Math.hypot(a.x-h.x,a.y-h.y)-Math.hypot(b.x-h.x,b.y-h.y))[0];
-    const speed = p ? Math.hypot(h.x-p.x, h.y-p.y) : 0, grow = p ? h.size/p.size : 1;
-    const inside = Math.abs(h.x - (W/2 + Math.sin(angle)*330)) < 110 && h.y > 170 && h.y < 520;
-    h.cool = p?.cool || 0;
-    if (state === 'play' && inside && (speed > 35 || grow > 1.12) && performance.now() > h.cool) {
-      hit(h.x < W/2 ? 1 : -1, Math.min(3, 1 + speed/60));
-      h.cool = performance.now() + 350;
-    }
-  }
-  hands = found; prev = [...found];
 }
-function box(px, py, w, h, r, fill) { g.fillStyle = fill; g.beginPath(); g.roundRect(px, py, w, h, r); g.fill(); }
-function text(t, px, py, size, color='#fff') {
-  g.font = `900 ${size}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = color; g.fillText(t, px, py);
-}
-function bag() {
-  g.save(); g.translate(W/2, -40); g.rotate(-angle);
-  g.strokeStyle = '#ccc'; g.lineWidth = 8; g.beginPath(); g.moveTo(0,0); g.lineTo(0,220); g.stroke();
-  const k = g.createLinearGradient(-85,0,85,0);
-  k.addColorStop(0,'#5c0711'); k.addColorStop(.4,'#e5263b'); k.addColorStop(1,'#4a050d');
-  box(-85, 220, 170, 340, 60, k);
-  box(-85, 270, 170, 18, 4, '#111'); box(-85, 490, 170, 18, 4, '#111');
-  text('BOX', 0, 385, 52, '#ffd54a');
-  g.restore();
+const q1 = new T.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2), q = new T.Quaternion(), eu = new T.Euler(), Z = new T.Vector3(0,0,1), Y = new T.Vector3(0,1,0), v = new T.Vector3();
+function look() {
+  if (!ori || ori.alpha===null) return;
+  const r = T.MathUtils.degToRad;
+  eu.set(r(ori.beta), r(ori.alpha), -r(ori.gamma), 'YXZ');
+  head.quaternion.setFromEuler(eu).multiply(q1).multiply(q.setFromAxisAngle(Z, -r(screen.orientation?.angle ?? window.orientation ?? 0)));
+  if (zero===null) { v.set(0,0,-1).applyQuaternion(head.quaternion); zero = Math.atan2(-v.x,-v.z); }
+  head.quaternion.premultiply(q.setFromAxisAngle(Y, -zero));
 }
 function frame(now) {
-  requestAnimationFrame(frame);
-  track();
-  vel += -angle * .012; vel *= .975; angle += vel; flash *= .85;
-  const bg = g.createLinearGradient(0,0,0,H);
-  bg.addColorStop(0,'#2a1065'); bg.addColorStop(1,'#080514');
-  g.fillStyle = bg; g.fillRect(0,0,W,H);
-  if (tracker && state === 'play') {
-    const s = Math.max(W / video.videoWidth, H / video.videoHeight);
-    g.drawImage(video, (W-video.videoWidth*s)/2, (H-video.videoHeight*s)/2, video.videoWidth*s, video.videoHeight*s);
+  look(); track(); head.updateMatrixWorld();
+  vel += -ang*.015; vel *= .97; ang += vel; bag.rotation.x = -Math.abs(ang); bag.rotation.z = ang*.6;
+  let onPanel = false;
+  for (const o of gloves) {
+    const u = o.userData; o.position.lerp(u.goal,.45);
+    o.getWorldPosition(v);
+    const speed = v.distanceTo(u.prev); u.prev.copy(v);
+    if (u.seen && speed>.04 && now>u.cool && Math.hypot(v.x, v.z+1.5)<.45 && v.y>.8 && v.y<2) { hit(v.x<0?1:-1); u.cool=now+400; }
+    if (u.seen && !playing) { v.project(head); const p = panel.position.clone().project(head);
+      if (Math.abs(v.x-p.x)<.3 && Math.abs(v.y-p.y)<.25) onPanel = true; }
   }
-  if (state === 'play') {
-    bag();
-    box(130, 20, 380, 90, 24, '#000a');
-    text(`${score} pts`, W/2, 50, 38, '#ffd54a');
-    text(`${Math.max(0, Math.ceil((end-now)/1000))} s · combo x${Math.min(combo,5)}`, W/2, 88, 22);
-    if (flash > .05) text('¡PUM!', W/2, 170, 40 + flash*40, `rgba(255,255,255,${flash})`);
-    if (now > end) { state = 'end'; if (score > best) { best = score; try { localStorage.setItem('boxvr', best); } catch {} } }
-  } else {
-    g.shadowColor = '#ff3d71'; g.shadowBlur = 30;
-    text('BOX VR', W/2, 130, 90); g.shadowBlur = 0;
-    text(state === 'end' ? `Puntos: ${score}` : 'Golpea el saco 60 segundos', W/2, 205, 28, '#c9bfff');
-    text(`Récord: ${best}`, W/2, 245, 24, '#ffd54a');
-    if (state === 'load') text(msg, W/2, 380, 30);
+  dwell = onPanel ? dwell+1 : 0; if (dwell>50) play();
+  if (playing) {
+    const left = Math.ceil((end-now)/1000);
+    if (left<=0) { playing=false; panel.position.y=1.75; write('OTRA VEZ', `Golpes: ${score}`); }
+    else if (shown!==left) { shown=left; write(`${score} golpes`, `${left} s`); }
   }
-  let now_over = null;
-  for (const b of buttons()) {
-    const on = hands.some(h => Math.abs(h.x-W/2) < 180 && Math.abs(h.y-b.y) < 48);
-    const k = g.createLinearGradient(140,0,500,0);
-    k.addColorStop(0,'#ff3d71'); k.addColorStop(1,'#7b4dff');
-    box(140, b.y-48, 360, 96, 48, k);
-    if (on) { now_over = b; box(160, b.y+32, 320*Math.min(1,dwell/45), 8, 4, '#fff'); }
-    text(b.t, W/2, b.y, 34);
-  }
-  dwell = now_over && over === now_over.t ? dwell + 1 : 0; over = now_over?.t;
-  if (dwell > 45) { dwell = 0; now_over.f(); }
-  if (msg && state === 'play') text(msg, W/2, 610, 24);
-  for (const h of hands) text('🥊', h.x, h.y, 90);
-
-  const d = devicePixelRatio || 1;
-  if (c.width !== innerWidth*d || c.height !== innerHeight*d) { c.width = innerWidth*d; c.height = innerHeight*d; }
-  x.fillStyle = '#000'; x.fillRect(0,0,c.width,c.height);
-  const n = vr ? 2 : 1, side = Math.min(c.width/n, c.height);
-  for (let i = 0; i < n; i++) x.drawImage(eye, c.width/n*(i+.5) - side/2, (c.height-side)/2, side, side);
+  const w = innerWidth, h = innerHeight;
+  R.setSize(w,h); head.aspect = w/h; head.updateProjectionMatrix(); stereo.update(head);
+  R.setScissorTest(true);
+  [stereo.cameraL, stereo.cameraR].forEach((cam,i) => { R.setViewport(i*w/2,0,w/2,h); R.setScissor(i*w/2,0,w/2,h); R.render(scene,cam); });
 }
-c.addEventListener('pointerdown', e => {
-  const n = vr ? 2 : 1, pw = innerWidth/n, side = Math.min(pw, innerHeight);
-  const px = ((e.clientX % pw) - (pw-side)/2) * W/side, py = (e.clientY - (innerHeight-side)/2) * H/side;
-  const b = buttons().find(b => Math.abs(px-W/2) < 180 && Math.abs(py-b.y) < 48);
-  if (b) b.f();
-  else if (state === 'play' && Math.abs(px-W/2) < 140 && py > 170) hit(px < W/2 ? 1 : -1, 1.5);
-});
-requestAnimationFrame(frame);
+R.setAnimationLoop(frame);
 </script></body></html>
