@@ -72,7 +72,7 @@ async function init() {
     msg('');
   } catch { msg('Sin cámara: toca para golpear'); }
 }
-addEventListener('pointerdown', e => {
+addEventListener('click', e => {
   if (!started) { started=true; init(); return; }
   if (!playing) play(); else hit(e.clientX<innerWidth/2?1:-1);
 });
