@@ -1,264 +1,142 @@
-<!DOCTYPE html>
-<html lang="es">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<title>Boxeo VR 3D</title>
-<style>
-html,body{margin:0;height:100%;overflow:hidden;background:#14213d;color:#fff;font-family:system-ui,sans-serif;touch-action:none}
-canvas{display:block}
-video{position:fixed;width:2px;height:2px;opacity:0}
-#menu{position:fixed;inset:0;z-index:2;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:10px;padding:16px;text-align:center;background:#14213d}
-h1,p{margin:0}
-button{font:700 18px system-ui;padding:12px 26px;border:0;border-radius:8px;background:#ffca3a;color:#14213d}
-#hud{position:fixed;inset:0;display:flex;pointer-events:none;text-align:center;font-weight:700;text-shadow:0 1px 3px #000}
-#hud div{flex:1;padding-top:8vh;white-space:pre-line;font-size:18px}
-</style>
-</head>
-<body>
-<video id="v" playsinline muted autoplay></video>
-<div id="hud"><div></div><div></div></div>
-<div id="menu">
-  <h1>Boxeo VR 3D</h1>
-  <p>Pegá estirando el brazo. Cubrite juntando las manos.</p>
-  <button id="vr">Jugar con visor y manos</button>
-  <button id="touch">Probar tocando la pantalla</button>
-  <p id="msg"></p>
-</div>
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Box VR</title>
+<style>html,body{margin:0;height:100%;background:#0b0820;overflow:hidden;touch-action:none}canvas{width:100%;height:100%;display:block}</style>
+</head><body><canvas id="c"></canvas>
 <script type="module">
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-const $ = id => document.getElementById(id), v = $('v');
-let vr = false, playing = false, tracker, lastVideo = -1, yaw = 0, pitch = 0, yaw0 = null;
-let hands = [], history = [[], []], rival, me, level = 1, note = '', noteUntil = 0;
+const c = document.getElementById('c'), x = c.getContext('2d');
+const W = 640, H = 640, eye = document.createElement('canvas'), g = eye.getContext('2d');
+eye.width = W; eye.height = H;
+const video = document.createElement('video');
+video.playsInline = true; video.muted = true;
+let tracker, state = 'menu', vr = true, msg = '', hands = [], prev = [];
+let score = 0, combo = 0, end = 0, lastHit = 0, angle = 0, vel = 0, flash = 0, dwell = 0, over = null, lastVideo = -1;
+let best = 0; try { best = +localStorage.getItem('boxvr') || 0; } catch {}
 
-const renderer = new THREE.WebGLRenderer({antialias:true});
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.shadowMap.enabled = true;
-document.body.prepend(renderer.domElement);
-const scene = new THREE.Scene();
-scene.background = new THREE.Color('#07070d');
-scene.fog = new THREE.Fog('#07070d', 9, 28);
-const camera = new THREE.PerspectiveCamera(75, 1, .05, 40);
-camera.position.set(0, 1.6, 0); camera.rotation.order = 'YXZ';
-scene.add(camera, new THREE.HemisphereLight('#ffffff', '#30304a', 1.6));
-const sun = new THREE.DirectionalLight('#fff2d0', 2);
-sun.position.set(2, 5, 1); sun.castShadow = true; scene.add(sun);
+const buttons = () => state === 'menu'
+  ? [{t:'🥊 JUGAR', y:300, f:start}, {t: vr ? '👓 Modo visor: SÍ' : '📱 Modo visor: NO', y:420, f:()=>vr=!vr}]
+  : state === 'end' ? [{t:'↻ OTRA VEZ', y:380, f:start}, {t:'⌂ MENÚ', y:500, f:()=>state='menu'}] : [];
 
-function mesh(geo, color, x, y, z, parent = scene){
-  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color, roughness:.6}));
-  m.position.set(x,y,z); m.castShadow = true; parent.add(m); return m;
-}
-const ball = r => new THREE.SphereGeometry(r, 24, 18);
-const box = (x,y,z) => new THREE.BoxGeometry(x,y,z);
-const tube = (a,b,h) => new THREE.CylinderGeometry(a,b,h,20);
-
-// Ring y estadio
-mesh(box(7,.2,7), '#1546b0', 0, -.1, -1.5).receiveShadow = true;
-for (const [r,col] of [[1.5,'#ffffff'],[1.25,'#1546b0']]) {
-  const c = mesh(new THREE.CircleGeometry(r,40), col, 0, .002+(1.5-r)*.01, -1.8);
-  c.rotation.x = -Math.PI/2; c.receiveShadow = true;
-}
-[[-3.4,-4.9,'#1d3fd0'],[3.4,-4.9,'#c81e2c'],[-3.4,1.9,'#c81e2c'],[3.4,1.9,'#1d3fd0']]
-  .forEach(([x,z,col]) => mesh(tube(.12,.12,1.7), col, x, .85, z));
-['#d61f2c','#e8e8e8','#1d4fd8'].forEach((col,i) => {
-  const y = .55 + i*.4;
-  for (const z of [-4.9,1.9]) mesh(tube(.035,.035,6.8), col, 0, y, z).rotation.z = Math.PI/2;
-  for (const x of [-3.4,3.4]) mesh(tube(.035,.035,6.8), col, x, y, -1.5).rotation.x = Math.PI/2;
-});
-const crowd = new THREE.InstancedMesh(ball(.17), new THREE.MeshLambertMaterial(), 900);
-const m4 = new THREE.Matrix4(), tint = new THREE.Color();
-for (let i=0;i<900;i++) {
-  const a = Math.random()*Math.PI*2, row = i%6, r = 6.5 + row*.9;
-  crowd.setMatrixAt(i, m4.makeTranslation(Math.sin(a)*r, .1+row*.55, -1.5+Math.cos(a)*r));
-  crowd.setColorAt(i, tint.setHSL(Math.random(), .4, .25));
-}
-scene.add(crowd);
-for (let i=0;i<72;i++) {
-  const a = i/72*Math.PI*2;
-  const l = new THREE.Mesh(box(1,.12,.1), new THREE.MeshBasicMaterial({color:new THREE.Color().setHSL((i%12)/12,1,.55), fog:false}));
-  l.position.set(Math.sin(a)*11.5, 4, -1.5+Math.cos(a)*11.5); l.rotation.y = a; scene.add(l);
-}
-
-// Guante
-const capsule = (r,l) => new THREE.CapsuleGeometry(r, l, 6, 16);
-function glove(color, parent){
-  const g = new THREE.Group(); parent.add(g);
-  const main = mesh(ball(.13), color, 0, 0, -.02, g); main.scale.set(1,.95,1.25);
-  main.material.roughness = .25;
-  mesh(capsule(.045,.07), color, .11, -.03, .01, g).rotation.x = Math.PI/2;
-  mesh(tube(.085,.095,.13), '#f2f2f2', 0, 0, .18, g).rotation.x = Math.PI/2;
-  return g;
-}
-
-// Rival
-const foe = new THREE.Group(); scene.add(foe);
-const S = '#8d5a3b';
-const skin = [
-  mesh(capsule(.19,.3), S, 0, 1.22, 0, foe),
-  mesh(ball(.16), S, 0, 1.77, 0, foe),
-  mesh(tube(.08,.1,.14), S, 0, 1.62, 0, foe)
-];
-mesh(ball(.163), '#15100d', 0, 1.8, -.025, foe);
-mesh(tube(.21,.25,.34), '#20242c', 0, .82, 0, foe);
-mesh(tube(.215,.215,.07), '#39ff6a', 0, .98, 0, foe).material.emissive.set('#0a5c22');
-for (const s of [-1,1]) {
-  skin.push(mesh(ball(.16), S, s*.12, 1.38, .07, foe), mesh(ball(.12), S, s*.3, 1.45, 0, foe));
-  skin[skin.length-2].scale.set(1,.75,.6);
-  mesh(capsule(.1,.5), S, s*.14, .42, 0, foe);
-  mesh(box(.15,.14,.28), '#111111', s*.14, .07, .05, foe);
-  mesh(ball(.022), '#000000', s*.055, 1.79, .15, foe);
-}
-const foeGloves = [-1,1].map(() => glove('#1d4fd8', foe));
-foeGloves.forEach(g => g.rotation.y = Math.PI);
-const arms = [0,1,2,3].map(i => mesh(tube(i%2?.06:.085, i%2?.075:.07, 1), S, 0, 0, 0, foe));
-function limb(m, a, b){
-  const d = b.clone().sub(a);
-  m.position.copy(a).addScaledVector(d, .5); m.scale.y = d.length();
-  m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), d.normalize());
-}
-const myGloves = [glove('#e63946', camera), glove('#e63946', camera)];
-let lunge = [0,0];
-
-function reset(){
-  rival = {hp:100, x:0, hit:0, attack:0, next:performance.now()+2500};
-  me = {hp:100};
-}
-function say(t){ note = t; noteUntil = performance.now()+900; }
-function orient(e){
-  if (e.alpha == null) return;
-  const r = Math.PI/180, a = e.alpha*r, b = e.beta*r, q = e.gamma*r;
-  const fx = -(Math.cos(a)*Math.sin(q) + Math.cos(q)*Math.sin(a)*Math.sin(b));
-  const fy = -(Math.sin(a)*Math.sin(q) - Math.cos(a)*Math.cos(q)*Math.sin(b));
-  const fz = -(Math.cos(b)*Math.cos(q));
-  const y = Math.atan2(fx, fy);
-  if (yaw0 === null) yaw0 = y;
-  yaw = Math.atan2(Math.sin(y-yaw0), Math.cos(y-yaw0));
-  pitch = Math.asin(Math.max(-1, Math.min(1, fz)));
-}
-
-$('vr').onclick = async () => {
+async function camera() {
+  if (tracker) return true;
+  msg = 'Cargando cámara…';
   try {
-    if (window.DeviceOrientationEvent?.requestPermission)
-      await DeviceOrientationEvent.requestPermission();
-    addEventListener('deviceorientation', orient);
-    $('msg').textContent = 'Cargando cámara y manos…';
-    v.srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment', width:640}, audio:false});
-    await v.play();
+    video.srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment', width:640, height:480}});
+    await video.play();
     const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-    const mp = await import(base + '/vision_bundle.mjs');
-    const files = await mp.FilesetResolver.forVisionTasks(base + '/wasm');
-    tracker = await mp.HandLandmarker.createFromOptions(files, {
+    const { FilesetResolver, HandLandmarker } = await import(base + '/vision_bundle.mjs');
+    const files = await FilesetResolver.forVisionTasks(base + '/wasm');
+    tracker = await HandLandmarker.createFromOptions(files, {
       baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
-      runningMode:'VIDEO', numHands:2
-    });
-    vr = true; start();
-  } catch (err) {
-    $('msg').textContent = 'No se pudo iniciar. Usá Safari y aceptá los permisos. (' + err.message + ')';
+      runningMode:'VIDEO', numHands:2});
+    msg = '';
+    return true;
+  } catch (e) {
+    msg = 'Sin cámara: toca el saco para golpear';
+    return false;
   }
-};
-$('touch').onclick = () => { vr = false; start(); };
-function start(){ $('menu').style.display = 'none'; yaw0 = null; level = 1; reset(); playing = true; }
-
-const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-function punch(x, y){
-  if (rival.down) return;
-  foe.updateMatrixWorld(); camera.updateMatrixWorld();
-  ray.setFromCamera(ndc.set(x,y), camera);
-  const hit = ray.intersectObjects(foe.children, true)[0];
-  if (!hit) return;
-  const head = hit.point.y > 1.58;
-  rival.hp -= head ? 10 : 6;
-  rival.hit = performance.now()+150;
-  say(head ? '¡A la cabeza!' : '¡Bien!');
-  if (rival.hp <= 0) { rival.hp = 0; rival.down = performance.now(); rival.attack = 0; }
 }
-renderer.domElement.addEventListener('pointerdown', e => {
-  if (!playing || vr) return;
-  lunge[e.clientX < innerWidth/2 ? 0 : 1] = performance.now()+180;
-  punch(e.clientX/innerWidth*2-1, 1-e.clientY/innerHeight*2);
-});
-
-function track(now){
-  if (!vr || v.currentTime === lastVideo) return;
-  lastVideo = v.currentTime;
-  const ratio = v.videoWidth / v.videoHeight;
-  hands = tracker.detectForVideo(v, now).landmarks.slice(0,2).map(l => ({
-    x:l[9].x, y:l[9].y, size:Math.hypot((l[9].x-l[0].x)*ratio, l[9].y-l[0].y)
-  })).sort((a,b) => a.x-b.x);
-  hands.forEach((h,i) => {
-    const side = hands.length === 2 ? i : (h.x < .5 ? 0 : 1);
-    h.side = side;
-    const list = history[side];
-    list.push({t:now, s:h.size});
-    while (list.length && now - list[0].t > 300) list.shift();
-    if (h.size < Math.max(...list.map(p => p.s)) * .8) {
-      const p = myGloves[side].getWorldPosition(new THREE.Vector3()).project(camera);
-      punch(p.x, p.y);
-      list.length = 0;
-    }
+async function start() {
+  if (state === 'load') return;
+  state = 'load';
+  await camera();
+  score = combo = 0; end = performance.now() + 60000; state = 'play';
+}
+function hit(side, power) {
+  const now = performance.now();
+  combo = now - lastHit < 1200 ? combo + 1 : 1; lastHit = now;
+  score += Math.round(10 * power) * Math.min(combo, 5);
+  vel += side * .035 * power; flash = 1;
+  navigator.vibrate?.(40);
+}
+function track() {
+  if (!tracker || video.currentTime === lastVideo) return;
+  lastVideo = video.currentTime;
+  const r = tracker.detectForVideo(video, performance.now());
+  const s = Math.max(W / video.videoWidth, H / video.videoHeight);
+  const found = r.landmarks.map(l => {
+    const P = i => ({x:(W - video.videoWidth*s)/2 + l[i].x*video.videoWidth*s, y:(H - video.videoHeight*s)/2 + l[i].y*video.videoHeight*s});
+    const a = P(0), b = P(9);
+    return {x:b.x, y:b.y, size:Math.hypot(a.x-b.x, a.y-b.y)};
   });
-}
-
-function update(now){
-  if (rival.down && now - rival.down > 4000) { level++; reset(); say('Rival ' + level); }
-  rival.x = Math.sin(now/1400) * Math.min(.25 + level*.1, .8);
-  if (!rival.down && !rival.attack && now > rival.next) rival.attack = now + Math.max(500, 1100 - level*100);
-  if (rival.attack && now > rival.attack) {
-    if (vr && hands.length === 2 && Math.abs(hands[0].x - hands[1].x) < .3) say('¡Bloqueado!');
-    else { me.hp -= 12; say('¡Te pegó!'); }
-    rival.attack = 0;
-    rival.next = now + 1200 + Math.random()*1800;
-    if (me.hp <= 0) { level = 1; reset(); say('Perdiste. De nuevo'); }
+  for (const h of found) {
+    const p = prev.sort((a,b)=>Math.hypot(a.x-h.x,a.y-h.y)-Math.hypot(b.x-h.x,b.y-h.y))[0];
+    const speed = p ? Math.hypot(h.x-p.x, h.y-p.y) : 0, grow = p ? h.size/p.size : 1;
+    const inside = Math.abs(h.x - (W/2 + Math.sin(angle)*330)) < 110 && h.y > 170 && h.y < 520;
+    h.cool = p?.cool || 0;
+    if (state === 'play' && inside && (speed > 35 || grow > 1.12) && performance.now() > h.cool) {
+      hit(h.x < W/2 ? 1 : -1, Math.min(3, 1 + speed/60));
+      h.cool = performance.now() + 350;
+    }
   }
-  foe.position.set(rival.x, Math.abs(Math.sin(now/220))*.03, now < rival.hit ? -2.1 : -1.8);
-  skin.forEach(m => m.material.emissive.set(now < rival.hit ? '#884444' : '#000000'));
-  foeGloves.forEach((g,i) => g.position.set(i ? .24 : -.24, 1.48, .32));
-  if (rival.attack) foeGloves[1].position.z = .32 + Math.max(0, 1 - (rival.attack-now)/500);
-
-  [-1,1].forEach((s,i) => {
-    const sh = new THREE.Vector3(s*.32, 1.44, 0), hand = foeGloves[i].position.clone();
-    hand.z -= .15;
-    const elbow = sh.clone().lerp(hand, .5).add(new THREE.Vector3(s*.12, -.2, -.05));
-    limb(arms[i*2], sh, elbow); limb(arms[i*2+1], elbow, hand);
-  });
-  const fall = rival.down ? Math.min(1, (now-rival.down)/700) : 0;
-  foe.rotation.set(-fall*fall*1.52, 0, rival.down ? 0 : Math.sin(now/600)*.08);
-  foe.position.y += fall*.18;
-
-  myGloves.forEach((g,i) => {
-    const h = hands.find(p => p.side === i);
-    if (vr) {
-      g.visible = !!h;
-      if (h) g.position.set((h.x-.5)*1.2, (.5-h.y)*.8, -Math.max(.45, Math.min(1.2, .1/h.size)));
-    } else {
-      g.visible = true;
-      g.position.set(i ? .28 : -.28, -.28, now < lunge[i] ? -1.1 : -.65);
-    }
-  });
+  hands = found; prev = [...found];
 }
-
-function frame(now){
+function box(px, py, w, h, r, fill) { g.fillStyle = fill; g.beginPath(); g.roundRect(px, py, w, h, r); g.fill(); }
+function text(t, px, py, size, color='#fff') {
+  g.font = `900 ${size}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = color; g.fillText(t, px, py);
+}
+function bag() {
+  g.save(); g.translate(W/2, -40); g.rotate(-angle);
+  g.strokeStyle = '#ccc'; g.lineWidth = 8; g.beginPath(); g.moveTo(0,0); g.lineTo(0,220); g.stroke();
+  const k = g.createLinearGradient(-85,0,85,0);
+  k.addColorStop(0,'#5c0711'); k.addColorStop(.4,'#e5263b'); k.addColorStop(1,'#4a050d');
+  box(-85, 220, 170, 340, 60, k);
+  box(-85, 270, 170, 18, 4, '#111'); box(-85, 490, 170, 18, 4, '#111');
+  text('BOX', 0, 385, 52, '#ffd54a');
+  g.restore();
+}
+function frame(now) {
   requestAnimationFrame(frame);
-  const W = innerWidth, H = innerHeight;
-  renderer.setSize(W, H);
-  if (!playing) return;
-  camera.rotation.set(pitch, -yaw, 0);
-  camera.aspect = (vr ? W/2 : W) / H; camera.updateProjectionMatrix();
-  update(now); track(now);
-  const text = 'Rival ' + Math.max(0,rival.hp) + '   Vos ' + Math.max(0,me.hp) + '\n' +
-    (rival.down ? '¡VICTORIA!\nPOR NOCAUT' : rival.attack ? '¡Cubrite!' : now < noteUntil ? note : vr && !hands.length ? 'Mostrá tus manos' : '');
-  [...$('hud').children].forEach((d,i) => { d.textContent = text; d.style.display = vr || !i ? '' : 'none'; });
-  if (!vr) { renderer.setScissorTest(false); renderer.setViewport(0,0,W,H); renderer.render(scene, camera); return; }
-  renderer.setScissorTest(true);
-  for (let i=0;i<2;i++) {
-    renderer.setViewport(i*W/2, 0, W/2, H); renderer.setScissor(i*W/2, 0, W/2, H);
-    camera.position.x = i ? .032 : -.032;
-    renderer.render(scene, camera);
+  track();
+  vel += -angle * .012; vel *= .975; angle += vel; flash *= .85;
+  const bg = g.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,'#2a1065'); bg.addColorStop(1,'#080514');
+  g.fillStyle = bg; g.fillRect(0,0,W,H);
+  if (tracker && state === 'play') {
+    const s = Math.max(W / video.videoWidth, H / video.videoHeight);
+    g.drawImage(video, (W-video.videoWidth*s)/2, (H-video.videoHeight*s)/2, video.videoWidth*s, video.videoHeight*s);
   }
-  camera.position.x = 0;
+  if (state === 'play') {
+    bag();
+    box(130, 20, 380, 90, 24, '#000a');
+    text(`${score} pts`, W/2, 50, 38, '#ffd54a');
+    text(`${Math.max(0, Math.ceil((end-now)/1000))} s · combo x${Math.min(combo,5)}`, W/2, 88, 22);
+    if (flash > .05) text('¡PUM!', W/2, 170, 40 + flash*40, `rgba(255,255,255,${flash})`);
+    if (now > end) { state = 'end'; if (score > best) { best = score; try { localStorage.setItem('boxvr', best); } catch {} } }
+  } else {
+    g.shadowColor = '#ff3d71'; g.shadowBlur = 30;
+    text('BOX VR', W/2, 130, 90); g.shadowBlur = 0;
+    text(state === 'end' ? `Puntos: ${score}` : 'Golpea el saco 60 segundos', W/2, 205, 28, '#c9bfff');
+    text(`Récord: ${best}`, W/2, 245, 24, '#ffd54a');
+    if (state === 'load') text(msg, W/2, 380, 30);
+  }
+  let now_over = null;
+  for (const b of buttons()) {
+    const on = hands.some(h => Math.abs(h.x-W/2) < 180 && Math.abs(h.y-b.y) < 48);
+    const k = g.createLinearGradient(140,0,500,0);
+    k.addColorStop(0,'#ff3d71'); k.addColorStop(1,'#7b4dff');
+    box(140, b.y-48, 360, 96, 48, k);
+    if (on) { now_over = b; box(160, b.y+32, 320*Math.min(1,dwell/45), 8, 4, '#fff'); }
+    text(b.t, W/2, b.y, 34);
+  }
+  dwell = now_over && over === now_over.t ? dwell + 1 : 0; over = now_over?.t;
+  if (dwell > 45) { dwell = 0; now_over.f(); }
+  if (msg && state === 'play') text(msg, W/2, 610, 24);
+  for (const h of hands) text('🥊', h.x, h.y, 90);
+
+  const d = devicePixelRatio || 1;
+  if (c.width !== innerWidth*d || c.height !== innerHeight*d) { c.width = innerWidth*d; c.height = innerHeight*d; }
+  x.fillStyle = '#000'; x.fillRect(0,0,c.width,c.height);
+  const n = vr ? 2 : 1, side = Math.min(c.width/n, c.height);
+  for (let i = 0; i < n; i++) x.drawImage(eye, c.width/n*(i+.5) - side/2, (c.height-side)/2, side, side);
 }
+c.addEventListener('pointerdown', e => {
+  const n = vr ? 2 : 1, pw = innerWidth/n, side = Math.min(pw, innerHeight);
+  const px = ((e.clientX % pw) - (pw-side)/2) * W/side, py = (e.clientY - (innerHeight-side)/2) * H/side;
+  const b = buttons().find(b => Math.abs(px-W/2) < 180 && Math.abs(py-b.y) < 48);
+  if (b) b.f();
+  else if (state === 'play' && Math.abs(px-W/2) < 140 && py > 170) hit(px < W/2 ? 1 : -1, 1.5);
+});
 requestAnimationFrame(frame);
-</script>
-</body>
-</html>
+</script></body></html>
