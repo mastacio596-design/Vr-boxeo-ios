@@ -1,164 +1,100 @@
-<!doctype html>
-<html lang="es">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Islas de Ámbar</title>
-<style>
-body{margin:0;overflow:hidden;font:16px system-ui,sans-serif;background:#2b2150}
-#info{position:fixed;top:12px;left:12px;right:12px;color:#fff;background:#2b2150cc;padding:10px;border-radius:8px}
-</style>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-</head>
-<body>
-<div id="info">Islas de Ámbar. Apunta con el índice derecho para avanzar. Pellizco derecho rompe, pellizco izquierdo coloca. Toca un cubo de tu brazo izquierdo para elegirlo.</div>
+<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><title>Polvorín VR</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#2b1a10;color:#fff;font-family:system-ui;touch-action:none}
+canvas{display:block}#m{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#2b1a10ee;text-align:center;padding:12px}
+button{font-size:18px;padding:10px 24px;border:0;border-radius:10px;background:#f2a93b;color:#222;font-weight:700}h1{margin:0;color:#f2a93b}p{margin:0}video{display:none}</style></head><body>
+<div id="m"><h1>POLVORÍN VR</h1><p>Muestra tu mano: apunta moviéndola y dispara bajando el pulgar.<br>Abre la mano para recargar. Gira el cel en horizontal.</p>
+<button data-vr="1">Con visor VR</button><button data-vr="0">Sin visor</button><label><input type="checkbox" id="front"> Usar cámara frontal</label><p id="st"></p></div>
+<video id="v" playsinline muted></video>
 <script type="module">
-import * as THREE from 'three';
-import {VRButton} from 'three/addons/webxr/VRButton.js';
-import {XRHandModelFactory} from 'three/addons/webxr/XRHandModelFactory.js';
-
-const renderer=new THREE.WebGLRenderer({antialias:true});
-renderer.setSize(innerWidth,innerHeight);
-renderer.xr.enabled=true;
-document.body.append(renderer.domElement,VRButton.createButton(renderer,{optionalFeatures:['hand-tracking']}));
-const scene=new THREE.Scene();
-scene.background=new THREE.Color('#f2a7a0');
-scene.fog=new THREE.Fog('#f2a7a0',15,40);
-scene.add(new THREE.HemisphereLight('#fff4e0','#4a3a78',2.2));
-const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.02,100);
-camera.position.set(0,1.6,0);
-const rig=new THREE.Group();rig.add(camera);scene.add(rig);
-
-// Texturas propias pintadas por código
-function textura(base,detalle,dibujo){
-  const c=document.createElement('canvas');c.width=c.height=16;
-  const g=c.getContext('2d');g.fillStyle=base;g.fillRect(0,0,16,16);g.fillStyle=detalle;
-  for(let x=0;x<16;x++)for(let y=0;y<16;y++)if(dibujo(x,y))g.fillRect(x,y,1,1);
-  const t=new THREE.CanvasTexture(c);t.magFilter=THREE.NearestFilter;t.colorSpace=THREE.SRGBColorSpace;return t;
-}
-const mats=[
-  textura('#3fa58a','#8fd9a8',(x,y)=>(x*3+y*5)%11<2),   // musgo
-  textura('#7a4b83','#5d3668',(x,y)=>(x+y*2)%7===0),    // barro
-  textura('#6d7894','#4d5670',(x,y)=>y%5===0||(x+(y/5|0)*4)%9===0), // pizarra
-  textura('#e07a62','#b4503f',(x,y)=>x%4===0),          // tronco coral
-  textura('#f4bd45','#ffe39a',(x,y)=>x===y||x===y+1||x%15===0||y%15===0) // ámbar
-].map(t=>new THREE.MeshLambertMaterial({map:t}));
-
-// Mundo
-const mundo=new Map(),cubo=new THREE.BoxGeometry(1,1,1),bloques=new THREE.Group();scene.add(bloques);
-const k=(x,y,z)=>x+','+y+','+z;
-function poner(x,y,z,t){
-  if(mundo.has(k(x,y,z)))return;
-  const m=new THREE.Mesh(cubo,mats[t]);m.position.set(x+.5,y+.5,z+.5);
-  m.userData={x,y,z};bloques.add(m);mundo.set(k(x,y,z),m);
-}
-function quitar(m){const{x,y,z}=m.userData;if(y<=-2)return;mundo.delete(k(x,y,z));bloques.remove(m)}
-for(let x=-10;x<10;x++)for(let z=-10;z<10;z++){
-  if(x*x+z*z>100)continue;
-  const h=Math.max(0,Math.round(Math.sin(x*.4)+Math.cos(z*.35)-.5));
-  const alto=(Math.abs(x)<3&&Math.abs(z)<3)?0:h;
-  poner(x,-2,z,2);
-  for(let y=-1;y<alto;y++)poner(x,y,z,y===alto-1?0:1);
-}
-for(const[x,z]of[[-6,-5],[5,-7],[6,4]]){
-  for(let y=0;y<4;y++)poner(x,y,z,3);
-  for(let a=-1;a<2;a++)for(let b=-1;b<2;b++)poner(x+a,4,z+b,4);
-}
-
-// Manos
-const fabrica=new XRHandModelFactory();
-const manos=[0,1].map(i=>{
-  const h=renderer.xr.getHand(i);
-  h.add(fabrica.createHandModel(h,'boxes'));
-  h.addEventListener('connected',e=>h.userData.lado=e.data.handedness);
-  h.addEventListener('disconnected',()=>h.userData.lado=null);
-  h.addEventListener('pinchstart',()=>pellizco(h));
-  rig.add(h);return h;
-});
-const pos=(h,n)=>{const j=h.joints&&h.joints[n];return j&&j.visible?j.getWorldPosition(new THREE.Vector3()):null};
-
-// Barra en el brazo izquierdo
-const barra=new THREE.Group();scene.add(barra);barra.visible=false;
-const huecos=mats.map((m,i)=>{
-  const c=new THREE.Mesh(new THREE.BoxGeometry(.035,.035,.035),m);
-  c.position.set(0,.055,.05+i*.052);barra.add(c);return c;
-});
-let elegido=0;
-
-// Bloque apuntado
-const rayo=new THREE.Raycaster();rayo.far=5;
-const marco=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.01,1.01,1.01)),new THREE.LineBasicMaterial({color:'#fff'}));
-scene.add(marco);marco.visible=false;
-function apuntar(h){
-  const a=pos(h,'wrist'),b=pos(h,'index-finger-phalanx-proximal');
-  if(!a||!b)return null;
-  rayo.set(b,b.clone().sub(a).normalize());
-  return rayo.intersectObjects(bloques.children)[0]||null;
-}
-function pellizco(h){
-  const hit=apuntar(h);if(!hit)return;
-  if(h.userData.lado==='right')quitar(hit.object);
-  else{
-    const p=hit.object.position.clone().add(hit.face.normal).floor();
-    const yo=camera.getWorldPosition(new THREE.Vector3());
-    const dentro=p.x===Math.floor(yo.x)&&p.z===Math.floor(yo.z)&&p.y>=Math.floor(rig.position.y)&&p.y<=Math.floor(yo.y);
-    if(!dentro)poner(p.x,p.y,p.z,elegido);
-  }
-}
-
-// Solo el índice estirado = avanzar
-function senalando(h){
-  const w=pos(h,'wrist');if(!w)return null;
-  const r=d=>{const t=pos(h,d+'-finger-tip'),p=pos(h,d+'-finger-phalanx-proximal');return t&&p?t.distanceTo(w)/p.distanceTo(w):0};
-  const i=r('index'),m=r('middle'),a=r('ring');
-  if(i<1.6||!m||m>1.3||!a||a>1.3)return null;
-  const dir=pos(h,'index-finger-tip').sub(pos(h,'index-finger-phalanx-proximal'));
-  dir.y=0;return dir.lengthSq()>.0004?dir.normalize():null;
-}
-function suelo(x,z,desde){
-  for(let y=Math.floor(desde);y>=-2;y--)if(mundo.has(k(Math.floor(x),y,Math.floor(z))))return y+1;
-  return null;
-}
-
-const reloj=new THREE.Clock();
-renderer.setAnimationLoop(()=>{
-  const dt=Math.min(reloj.getDelta(),.05);
-  if(!renderer.xr.isPresenting){
-    const t=reloj.elapsedTime*.1;
-    camera.position.set(Math.sin(t)*16,9,Math.cos(t)*16);camera.lookAt(0,0,0);
-    barra.visible=marco.visible=false;
-    renderer.render(scene,camera);return;
-  }
-  scene.updateMatrixWorld();
-  const der=manos.find(h=>h.userData.lado==='right'),izq=manos.find(h=>h.userData.lado==='left');
-  const w=izq&&izq.joints.wrist;
-  barra.visible=!!(w&&w.visible);
-  if(barra.visible){
-    w.getWorldPosition(barra.position);w.getWorldQuaternion(barra.quaternion);
-    barra.updateMatrixWorld();
-    const dedo=der&&pos(der,'index-finger-tip');
-    huecos.forEach((c,i)=>{
-      if(dedo&&c.getWorldPosition(new THREE.Vector3()).distanceTo(dedo)<.028)elegido=i;
-      c.scale.setScalar(i===elegido?1.35:1);
-    });
-  }
-  const hit=der&&apuntar(der);
-  marco.visible=!!hit;if(hit)marco.position.copy(hit.object.position);
-  const dir=der&&senalando(der);
-  const yo=camera.getWorldPosition(new THREE.Vector3());
-  if(dir){
-    const paso=dir.multiplyScalar(2*dt);
-    const delante=yo.clone().addScaledVector(paso.clone().normalize(),.3);
-    const s=suelo(delante.x,delante.z,rig.position.y+1.5);
-    if(s!==null&&s-rig.position.y<=1)rig.position.add(paso);
-  }
-  const s=suelo(yo.x,yo.z,rig.position.y+1.2);
-  if(s!==null)rig.position.y+=(s-rig.position.y)*Math.min(1,dt*10);
-  renderer.render(scene,camera);
-});
-// En VR la posición de la cámara la controla el visor
-renderer.xr.addEventListener('sessionstart',()=>{rig.position.set(0,0,0);camera.position.set(0,0,0);camera.rotation.set(0,0,0)});
-addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
-</script>
-</body>
-</html>
+import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const R=new T.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(R.domElement);
+const S=new T.Scene();S.background=new T.Color(0xf3b77a);S.fog=new T.Fog(0xf3b77a,14,35);
+const cam=new T.PerspectiveCamera(70,1,.05,60),st2=new T.StereoCamera();cam.position.set(0,1.6,0);S.add(cam);
+S.add(new T.HemisphereLight(0xfff2dd,0x6b4a2f,2.2));
+const mat=c=>new T.MeshLambertMaterial({color:c});
+function box(w,h,d,c,x,y,z,p=S){const m=new T.Mesh(new T.BoxGeometry(w,h,d),mat(c));m.position.set(x,y,z);p.add(m);return m}
+box(30,.1,60,0xc99a63,0,-.05,-20);
+for(let z=2;z>-30;z-=2)for(const x of[-4.5,4.5]){box(.2,2.6,1.9,z%4?0x8a5a34:0x9c6a3f,x,1.3,z);box(.3,2.8,.15,0x4d321f,x,1.4,z-1)}
+// sonido
+let AC;function beep(f,d,type='square',v=.15){if(!AC)return;const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.value=f;g.gain.setValueAtTime(v,AC.currentTime);g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+d)}
+// pistola y mano
+const gun=new T.Group();cam.add(gun);
+box(.05,.06,.24,0x2f3238,0,.04,-.06,gun);box(.045,.13,.06,0x7a4a28,0,-.05,.03,gun).rotation.x=.25;box(.012,.02,.012,0x44ff66,0,.08,-.17,gun);
+box(.075,.08,.08,0xd9a47c,0,-.05,.05,gun);const thumb=box(.025,.025,.09,0xd9a47c,-.04,.01,.03,gun);box(.08,.08,.2,0x2e6f62,0,-.08,.18,gun);
+const flash=box(.07,.07,.07,0xffe066,0,.04,-.22,gun);flash.visible=false;gun.position.set(.15,-.15,-.5);
+const dot=new T.Mesh(new T.SphereGeometry(.012),new T.MeshBasicMaterial({color:0xff2222,depthTest:false,fog:false}));dot.renderOrder=9;cam.add(dot);
+// cartel
+const cv=document.createElement('canvas');cv.width=512;cv.height=256;const tx=new T.CanvasTexture(cv);
+const sign=new T.Mesh(new T.PlaneGeometry(1.6,.8),new T.MeshBasicMaterial({map:tx,fog:false}));S.add(sign);
+function say(a,b='',c=''){const g=cv.getContext('2d');g.fillStyle='#2b1a10';g.fillRect(0,0,512,256);g.textAlign='center';g.fillStyle='#f2a93b';g.font='bold 54px system-ui';g.fillText(a,256,80);g.fillStyle='#fff';g.font='34px system-ui';g.fillText(b,256,150);g.fillText(c,256,205);tx.needsUpdate=true}
+// recorrido
+let targets=[],stage=0,ammo=10,state='menu',t0=0,score=0,miss=0,goZ=0;
+function add(x,z,type,y=1.4){const g=new T.Group();g.position.set(x,y,z);box(.06,y,.06,0x4d321f,0,-y/2,0,g);
+ const col=type=='mal'?0xc62828:type=='acero'?0xdfe6ea:0x2e6f62;
+ const m=new T.Mesh(new T.CircleGeometry(.24,type=='acero'?24:6),mat(col));m.position.z=.04;g.add(m);
+ if(type!='mal'){const c=new T.Mesh(new T.CircleGeometry(.08,20),mat(0xffd54f));c.position.z=.05;g.add(c)}else{for(const r of[.78,-.78])box(.36,.06,.01,0xffffff,0,0,.06,g).rotation.z=r}
+ g.userData={type,hits:0,down:false};S.add(g);targets.push(g)}
+const startBtn=new T.Group();box(.7,.25,.08,0x43a047,0,0,0,startBtn);S.add(startBtn);
+function reset(){targets.forEach(t=>S.remove(t));targets=[];stage=0;score=0;miss=0;ammo=10;goZ=0;cam.position.z=0;state='listo';
+ [[-1.8,-4],[0,-5],[1.8,-4]].forEach(p=>add(...p,'papel'));add(.9,-4.5,'mal');
+ [[-2.5,-12],[-1,-13],[2,-12]].forEach(p=>add(...p,'acero',1.1));add(.5,-12,'mal');add(3,-11,'papel');
+ [[-3,-20],[-1.5,-21],[0,-22],[1.5,-21],[3,-20]].forEach((p,i)=>add(...p,i%2?'acero':'papel',1+i%3*.4));add(-.7,-20,'mal');
+ box(1.2,1.1,.1,0x8a5a34,-2,.55,-10);box(1.2,1.1,.1,0x8a5a34,2,.55,-18);
+ startBtn.visible=true;startBtn.position.set(0,1.2,-2);sign.position.set(0,1.9,-2.2);say('¿LISTO?','Dispara al botón verde')}
+const ray=new T.Raycaster(),q=new T.Vector3();
+function shoot(){if(state=='menu')return;if(!ammo){beep(150,.08);return}ammo--;beep(110,.18,'sawtooth',.4);flash.visible=true;setTimeout(()=>flash.visible=false,60);
+ cam.updateMatrixWorld();const o=cam.getWorldPosition(new T.Vector3());dot.getWorldPosition(q);ray.set(o,q.sub(o).normalize());
+ if(state=='fin'){if(ray.intersectObject(startBtn,true).length)reset();return}
+ if(state=='listo'){if(ray.intersectObject(startBtn,true).length){startBtn.visible=false;state='espera';setTimeout(()=>{beep(1400,.4);state='juego';t0=performance.now();ammo=10},1500);say('ATENTO...')}return}
+ if(state!='juego')return;const h=ray.intersectObjects(targets.filter(t=>!t.userData.down),true)[0];if(!h){miss++;return}
+ let g=h.object;while(!targets.includes(g))g=g.parent;const u=g.userData,l=g.worldToLocal(h.point.clone());
+ if(Math.hypot(l.x,l.y)>.25){miss++;return}
+ beep(u.type=='acero'?900:400,.2,'triangle');
+ if(u.type=='mal'){score-=10;u.down=true}else{score+=Math.hypot(l.x,l.y)<.09?5:3;u.hits++;if(u.type=='acero'||u.hits>=2)u.down=true}}
+function reload(){if(ammo<10&&state!='menu'){ammo=10;beep(600,.1);setTimeout(()=>beep(800,.1),120)}}
+function advance(){const zs=[0,-8,-16];const lim=[-8,-16,-30][stage];
+ if(targets.some(t=>!t.userData.down&&t.userData.type!='mal'&&t.position.z<zs[stage]&&t.position.z>=lim))return;
+ if(stage<2){goZ=zs[++stage];beep(700,.1)}else{state='fin';const s=(performance.now()-t0)/1000;const pts=Math.max(0,score-miss);
+  say('FIN '+s.toFixed(1)+' s','Puntos '+pts+'  Fallos '+miss,'Factor '+(pts/s).toFixed(2));sign.position.set(0,1.9,-18.2);startBtn.position.set(0,1.2,-18);startBtn.visible=true}}
+// mano
+const v=document.getElementById('v'),st=document.getElementById('st');let lm,last=-1,pressed=false,openT=0,hand=null,front=false,vr=false;
+const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+function track(){if(!lm||v.readyState<2||v.currentTime==last)return;last=v.currentTime;const p=lm.detectForVideo(v,performance.now()).landmarks[0];if(!p){hand=null;return}
+ const size=d(p[0],p[9])||.1;let x=(p[9].x-.5)*2;if(front)x=-x;hand={x,y:(.5-p[9].y)*2};
+ const th=d(p[4],p[5])/size;if(!pressed&&th<.38){pressed=true;shoot()}else if(th>.55)pressed=false;
+ const open=[8,12,16,20].every(i=>d(p[i],p[0])>size*1.65)&&th>.6;openT=open?openT||performance.now():0;if(open&&performance.now()-openT>400)reload();
+ thumb.rotation.x=pressed?-.6:0}
+// cabeza
+const zee=new T.Vector3(0,0,1),qa=new T.Quaternion(),qb=new T.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2),eu=new T.Euler();let ori=null,yaw=0,pit=0,drag;
+addEventListener('deviceorientation',e=>{if(e.alpha!=null)ori=e});
+addEventListener('pointerdown',e=>drag={x:e.clientX,y:e.clientY,m:0});
+addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;drag.m+=Math.abs(dx)+Math.abs(dy);yaw+=dx*.004;pit=Math.max(-1,Math.min(1,pit+dy*.004))});
+addEventListener('pointerup',e=>{if(drag&&drag.m<10&&!e.target.closest('#m'))shoot();drag=null});
+function size(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}addEventListener('resize',size);size();
+const hud=new T.Mesh(new T.PlaneGeometry(.16,.04),new T.MeshBasicMaterial({transparent:true,depthTest:false,fog:false}));hud.position.set(0,-.2,-.5);cam.add(hud);
+const hc=document.createElement('canvas');hc.width=256;hc.height=64;hud.material.map=new T.CanvasTexture(hc);let htxt='';
+function loop(){track();
+ if(ori){const r=Math.PI/180;eu.set(ori.beta*r,ori.alpha*r,-ori.gamma*r,'YXZ');cam.quaternion.setFromEuler(eu).multiply(qb).multiply(qa.setFromAxisAngle(zee,-(screen.orientation?.angle??window.orientation??0)*r));cam.quaternion.premultiply(qa.setFromAxisAngle(new T.Vector3(0,1,0),yaw))}
+ else cam.rotation.set(pit,yaw,0,'YXZ');
+ if(hand){q.set(hand.x*.35,hand.y*.25,-.6);gun.position.lerp(q,.45)}
+ gun.rotation.set(gun.position.y*.2,-gun.position.x*.2,0);dot.position.copy(gun.position).add(q.set(0,.08,-.17)).multiplyScalar(2);
+ cam.position.z+=(goZ-cam.position.z)*.05;if(state=='juego')advance();
+ targets.forEach(t=>{if(t.userData.down&&t.rotation.x>-1.5)t.rotation.x-=.12});
+ const s=ammo+' balas'+(lm&&!hand?' · sin mano':'')+(state=='juego'?' · '+((performance.now()-t0)/1000).toFixed(1)+'s':'');
+ if(s!=htxt){htxt=s;const g=hc.getContext('2d');g.clearRect(0,0,256,64);g.fillStyle='#000a';g.fillRect(0,0,256,64);g.fillStyle='#fff';g.font='26px system-ui';g.textAlign='center';g.fillText(s,128,42);hud.material.map.needsUpdate=true}
+ const w=innerWidth,h=innerHeight;
+ if(vr){S.updateMatrixWorld();cam.updateMatrixWorld();st2.aspect=.5;st2.update(cam);R.setScissorTest(true);
+  [st2.cameraL,st2.cameraR].forEach((c,i)=>{R.setViewport(i*w/2,0,w/2,h);R.setScissor(i*w/2,0,w/2,h);R.render(S,c)})}
+ else R.render(S,cam)}
+reset();state='menu';R.setAnimationLoop(loop);
+document.querySelectorAll('button').forEach(b=>b.onclick=async()=>{vr=b.dataset.vr=='1';front=document.getElementById('front').checked;
+ AC=AC||new(window.AudioContext||window.webkitAudioContext)();AC.resume();
+ try{await window.DeviceOrientationEvent?.requestPermission?.()}catch{}
+ st.textContent='Cargando la mano...';
+ try{v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:front?'user':'environment',width:640,height:480}});await v.play();
+  const M=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+  const f=await M.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  lm=await M.HandLandmarker.createFromOptions(f,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:1})}
+ catch(e){alert('Sin hand tracking ('+e.message+'). Puedes disparar tocando la pantalla.')}
+ document.getElementById('m').style.display='none';reset()});
+</script></body></html>
