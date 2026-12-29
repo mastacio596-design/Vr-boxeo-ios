@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Islas de Ámbar</title>
+<style>
+body{margin:0;overflow:hidden;font:16px system-ui,sans-serif;background:#2b2150}
+#info{position:fixed;top:12px;left:12px;right:12px;color:#fff;background:#2b2150cc;padding:10px;border-radius:8px}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="info">Islas de Ámbar. Apunta con el índice derecho para avanzar. Pellizco derecho rompe, pellizco izquierdo coloca. Toca un cubo de tu brazo izquierdo para elegirlo.</div>
+<script type="module">
+import * as THREE from 'three';
+import {VRButton} from 'three/addons/webxr/VRButton.js';
+import {XRHandModelFactory} from 'three/addons/webxr/XRHandModelFactory.js';
+
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled=true;
+document.body.append(renderer.domElement,VRButton.createButton(renderer,{optionalFeatures:['hand-tracking']}));
+const scene=new THREE.Scene();
+scene.background=new THREE.Color('#f2a7a0');
+scene.fog=new THREE.Fog('#f2a7a0',15,40);
+scene.add(new THREE.HemisphereLight('#fff4e0','#4a3a78',2.2));
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.02,100);
+camera.position.set(0,1.6,0);
+const rig=new THREE.Group();rig.add(camera);scene.add(rig);
+
+// Texturas propias pintadas por código
+function textura(base,detalle,dibujo){
+  const c=document.createElement('canvas');c.width=c.height=16;
+  const g=c.getContext('2d');g.fillStyle=base;g.fillRect(0,0,16,16);g.fillStyle=detalle;
+  for(let x=0;x<16;x++)for(let y=0;y<16;y++)if(dibujo(x,y))g.fillRect(x,y,1,1);
+  const t=new THREE.CanvasTexture(c);t.magFilter=THREE.NearestFilter;t.colorSpace=THREE.SRGBColorSpace;return t;
+}
+const mats=[
+  textura('#3fa58a','#8fd9a8',(x,y)=>(x*3+y*5)%11<2),   // musgo
+  textura('#7a4b83','#5d3668',(x,y)=>(x+y*2)%7===0),    // barro
+  textura('#6d7894','#4d5670',(x,y)=>y%5===0||(x+(y/5|0)*4)%9===0), // pizarra
+  textura('#e07a62','#b4503f',(x,y)=>x%4===0),          // tronco coral
+  textura('#f4bd45','#ffe39a',(x,y)=>x===y||x===y+1||x%15===0||y%15===0) // ámbar
+].map(t=>new THREE.MeshLambertMaterial({map:t}));
+
+// Mundo
+const mundo=new Map(),cubo=new THREE.BoxGeometry(1,1,1),bloques=new THREE.Group();scene.add(bloques);
+const k=(x,y,z)=>x+','+y+','+z;
+function poner(x,y,z,t){
+  if(mundo.has(k(x,y,z)))return;
+  const m=new THREE.Mesh(cubo,mats[t]);m.position.set(x+.5,y+.5,z+.5);
+  m.userData={x,y,z};bloques.add(m);mundo.set(k(x,y,z),m);
+}
+function quitar(m){const{x,y,z}=m.userData;if(y<=-2)return;mundo.delete(k(x,y,z));bloques.remove(m)}
+for(let x=-10;x<10;x++)for(let z=-10;z<10;z++){
+  if(x*x+z*z>100)continue;
+  const h=Math.max(0,Math.round(Math.sin(x*.4)+Math.cos(z*.35)-.5));
+  const alto=(Math.abs(x)<3&&Math.abs(z)<3)?0:h;
+  poner(x,-2,z,2);
+  for(let y=-1;y<alto;y++)poner(x,y,z,y===alto-1?0:1);
+}
+for(const[x,z]of[[-6,-5],[5,-7],[6,4]]){
+  for(let y=0;y<4;y++)poner(x,y,z,3);
+  for(let a=-1;a<2;a++)for(let b=-1;b<2;b++)poner(x+a,4,z+b,4);
+}
+
+// Manos
+const fabrica=new XRHandModelFactory();
+const manos=[0,1].map(i=>{
+  const h=renderer.xr.getHand(i);
+  h.add(fabrica.createHandModel(h,'boxes'));
+  h.addEventListener('connected',e=>h.userData.lado=e.data.handedness);
+  h.addEventListener('disconnected',()=>h.userData.lado=null);
+  h.addEventListener('pinchstart',()=>pellizco(h));
+  rig.add(h);return h;
+});
+const pos=(h,n)=>{const j=h.joints&&h.joints[n];return j&&j.visible?j.getWorldPosition(new THREE.Vector3()):null};
+
+// Barra en el brazo izquierdo
+const barra=new THREE.Group();scene.add(barra);barra.visible=false;
+const huecos=mats.map((m,i)=>{
+  const c=new THREE.Mesh(new THREE.BoxGeometry(.035,.035,.035),m);
+  c.position.set(0,.055,.05+i*.052);barra.add(c);return c;
+});
+let elegido=0;
+
+// Bloque apuntado
+const rayo=new THREE.Raycaster();rayo.far=5;
+const marco=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.01,1.01,1.01)),new THREE.LineBasicMaterial({color:'#fff'}));
+scene.add(marco);marco.visible=false;
+function apuntar(h){
+  const a=pos(h,'wrist'),b=pos(h,'index-finger-phalanx-proximal');
+  if(!a||!b)return null;
+  rayo.set(b,b.clone().sub(a).normalize());
+  return rayo.intersectObjects(bloques.children)[0]||null;
+}
+function pellizco(h){
+  const hit=apuntar(h);if(!hit)return;
+  if(h.userData.lado==='right')quitar(hit.object);
+  else{
+    const p=hit.object.position.clone().add(hit.face.normal).floor();
+    const yo=camera.getWorldPosition(new THREE.Vector3());
+    const dentro=p.x===Math.floor(yo.x)&&p.z===Math.floor(yo.z)&&p.y>=Math.floor(rig.position.y)&&p.y<=Math.floor(yo.y);
+    if(!dentro)poner(p.x,p.y,p.z,elegido);
+  }
+}
+
+// Solo el índice estirado = avanzar
+function senalando(h){
+  const w=pos(h,'wrist');if(!w)return null;
+  const r=d=>{const t=pos(h,d+'-finger-tip'),p=pos(h,d+'-finger-phalanx-proximal');return t&&p?t.distanceTo(w)/p.distanceTo(w):0};
+  const i=r('index'),m=r('middle'),a=r('ring');
+  if(i<1.6||!m||m>1.3||!a||a>1.3)return null;
+  const dir=pos(h,'index-finger-tip').sub(pos(h,'index-finger-phalanx-proximal'));
+  dir.y=0;return dir.lengthSq()>.0004?dir.normalize():null;
+}
+function suelo(x,z,desde){
+  for(let y=Math.floor(desde);y>=-2;y--)if(mundo.has(k(Math.floor(x),y,Math.floor(z))))return y+1;
+  return null;
+}
+
+const reloj=new THREE.Clock();
+renderer.setAnimationLoop(()=>{
+  const dt=Math.min(reloj.getDelta(),.05);
+  if(!renderer.xr.isPresenting){
+    const t=reloj.elapsedTime*.1;
+    camera.position.set(Math.sin(t)*16,9,Math.cos(t)*16);camera.lookAt(0,0,0);
+    barra.visible=marco.visible=false;
+    renderer.render(scene,camera);return;
+  }
+  scene.updateMatrixWorld();
+  const der=manos.find(h=>h.userData.lado==='right'),izq=manos.find(h=>h.userData.lado==='left');
+  const w=izq&&izq.joints.wrist;
+  barra.visible=!!(w&&w.visible);
+  if(barra.visible){
+    w.getWorldPosition(barra.position);w.getWorldQuaternion(barra.quaternion);
+    barra.updateMatrixWorld();
+    const dedo=der&&pos(der,'index-finger-tip');
+    huecos.forEach((c,i)=>{
+      if(dedo&&c.getWorldPosition(new THREE.Vector3()).distanceTo(dedo)<.028)elegido=i;
+      c.scale.setScalar(i===elegido?1.35:1);
+    });
+  }
+  const hit=der&&apuntar(der);
+  marco.visible=!!hit;if(hit)marco.position.copy(hit.object.position);
+  const dir=der&&senalando(der);
+  const yo=camera.getWorldPosition(new THREE.Vector3());
+  if(dir){
+    const paso=dir.multiplyScalar(2*dt);
+    const delante=yo.clone().addScaledVector(paso.clone().normalize(),.3);
+    const s=suelo(delante.x,delante.z,rig.position.y+1.5);
+    if(s!==null&&s-rig.position.y<=1)rig.position.add(paso);
+  }
+  const s=suelo(yo.x,yo.z,rig.position.y+1.2);
+  if(s!==null)rig.position.y+=(s-rig.position.y)*Math.min(1,dt*10);
+  renderer.render(scene,camera);
+});
+// En VR la posición de la cámara la controla el visor
+renderer.xr.addEventListener('sessionstart',()=>{rig.position.set(0,0,0);camera.position.set(0,0,0);camera.rotation.set(0,0,0)});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+</script>
+</body>
+</html>
